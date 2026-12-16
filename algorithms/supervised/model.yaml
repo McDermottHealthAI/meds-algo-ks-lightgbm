@@ -1,0 +1,30 @@
+## MEDS-DEV descriptor for KS LightGBM, profile supervised: one command per step of the profile.
+## MEDS-DEV runs preprocess_data once per dataset, shared by every task, and the other steps once per
+## task; the last step is the predict step. Each step writes its artifact to a new subdirectory of its own
+## {step_dir} (data/, pretrained/, algorithm/, embeddings/ or trajectories/, predictions/) and reads an earlier
+## step's artifact under {<step>_dir}. MEDS-DEV keeps its cmd.sh and .done marker next to {step_dir}.
+metadata:
+  ## The name readers see (e.g. on the MEDS-DEV website) instead of the registered key. Write it as the
+  ## authors do, with the variant in parentheses, and keep it unique across MEDS-DEV models.
+  display_name: "KS LightGBM"
+  description: "LightGBM EHR baseline (KineticSystems, ML4H 2026) implemented against the minimal MEDS algorithm contract."
+  contacts:
+    - name: "Florent Pollet"
+      email: "ffp2106@cumc.columbia.edu"
+profile: supervised
+steps:
+  preprocess_data: >-
+    ks-lightgbm preprocess_data --profile supervised
+    external_meds_dir={dataset_dir} output_data_dir={step_dir}/data do_overwrite=true
+
+  train_supervised: >-
+    ks-lightgbm train_supervised --profile supervised
+    input_data_dir={preprocess_data_dir}/data external_labels_dir={labels_dir}
+    output_supervised_algorithm_dir={step_dir}/algorithm
+
+  predict_supervised: >-
+    ks-lightgbm predict_supervised --profile supervised
+    input_data_dir={preprocess_data_dir}/data input_supervised_algorithm_dir={train_supervised_dir}/algorithm
+    external_index_dir={labels_dir} splits=[{split}] external_evaluation_labels_dir={labels_dir}
+    output_predictions_dir={step_dir}/predictions do_overwrite=true
+

@@ -1,0 +1,17 @@
+# This file is managed by Copier. Edit copier.yml or rerun Copier instead of editing it directly.
+_commit: v0.4.0a4-7-gd228849
+_src_path: https://github.com/McDermottHealthAI/MEDS_algorithm_template.git
+algorithm_class: KSLightGBM
+algorithm_description: LightGBM EHR baseline (KineticSystems, ML4H 2026) implemented
+    against the minimal MEDS algorithm contract.
+algorithm_name: KS LightGBM
+algorithm_slug: ks_lightgbm
+author_email: ffp2106@cumc.columbia.edu
+author_name: Florent Pollet
+implementation_source: https://openreview.net/pdf?id=aC4vidBsiC and https://github.com/KineticSystems/lightgbm-ehr-baseline/tree/707acf1b471ec31362e257f959ba6616cc8b08cc/lightgbm_code
+license_expression: ''
+package_name: meds-algo-ks-lightgbm
+profiles:
+- supervised
+repository_url: https://github.com/McDermottHealthAI/meds-algo-ks-lightgbm
+uses_predicates: false
