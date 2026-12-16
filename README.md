@@ -26,9 +26,28 @@ contract. The contract standardizes MEDS input, command meanings and arguments, 
 final predictions, measurements, MEDS-DEV packaging, and operational interfaces. The algorithm owns every
 computational choice and every intermediate payload.
 
+## What this runs
+
+The KineticSystems LightGBM EHR baseline (ML4H 2026), source revision
+`707acf1b471ec31362e257f959ba6616cc8b08cc`. Features are count/recency/value summaries of each
+subject's full history up to the prediction time, as `summary` or `visit_halves` representations. A
+50-trial random search tunes the representation and LightGBM parameters, with early stopping on the
+`tuning` split, and the model is a uniform logit average of the top five trials. See
+[IMPLEMENTATION_REPORT.md](IMPLEMENTATION_REPORT.md) for every source element and decision.
+
+The source is not reimplemented. On first use the package fetches the pinned revision, applies a small
+patch that adds static-code presence columns (`src/ks_lightgbm/_static_codes.patch`), and builds it from
+its own lockfiles (`uv sync --frozen`, `cargo build --release --locked`). Requirements and setup:
+
+- Linux or macOS; the source trainer loads `lib_lightgbm.so`.
+- `git`, a Rust toolchain (`cargo`) and network access for the one-time build.
+- Set `KS_LIGHTGBM_RUNTIME_DIR` to a shared location to build once per cluster. The default is
+  `~/.cache/ks_lightgbm`.
+- Fitted ensembles record the runtime identity, and prediction refuses a mismatched runtime.
+
 ## Algorithm profile commands
 
-- `supervised`: `preprocess_data → train_supervised → predict_supervised`
+- `supervised`: `preprocess_data â†’ train_supervised â†’ predict_supervised`
 
 ```bash
 ks-lightgbm profiles

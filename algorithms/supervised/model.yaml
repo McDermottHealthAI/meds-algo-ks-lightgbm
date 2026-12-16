@@ -6,8 +6,8 @@
 metadata:
   ## The name readers see (e.g. on the MEDS-DEV website) instead of the registered key. Write it as the
   ## authors do, with the variant in parentheses, and keep it unique across MEDS-DEV models.
-  display_name: "KS LightGBM"
-  description: "LightGBM EHR baseline (KineticSystems, ML4H 2026) implemented against the minimal MEDS algorithm contract."
+  display_name: "LightGBM (KineticSystems EHR baseline)"
+  description: "The KineticSystems LightGBM EHR baseline (ML4H 2026): count/recency/value summary features over the full history before each prediction time, a 50-trial random search over representation and LightGBM parameters, and a top-5 logit-averaged ensemble. Runs the pinned source (707acf1) and its Rust executor; Linux/macOS with cargo."
   contacts:
     - name: "Florent Pollet"
       email: "ffp2106@cumc.columbia.edu"

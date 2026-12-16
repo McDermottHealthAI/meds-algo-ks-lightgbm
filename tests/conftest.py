@@ -3,10 +3,10 @@
 from pathlib import Path
 
 import pytest
-
 from meds_algorithm.conformance.cases import AlgorithmCase
-from ks_lightgbm.ks_lightgbm import STUB_PROFILES, create_repository
+
 from ks_lightgbm.config import KSLightGBMConfig
+from ks_lightgbm.ks_lightgbm import STUB_PROFILES, create_repository
 
 from .e2e import fitted_codes, prepare_meds_dev_run, run_e2e
 
@@ -17,8 +17,12 @@ def algorithm_case():
         root=Path(__file__).resolve().parents[1],
         name="ks_lightgbm",
         create_repository=create_repository,
-        # Add representative overrides and supply any required constructor arguments.
-        configurations=(KSLightGBMConfig(),),
+        configurations=(
+            KSLightGBMConfig(),
+            KSLightGBMConfig(
+                trials=6, num_threads=1, parallel_trials=1, featurizer_threads=1
+            ),
+        ),
         stub_profiles=STUB_PROFILES,
         run_e2e=run_e2e,
         fitted_codes=fitted_codes,

@@ -1,0 +1,267 @@
+diff --git a/lightgbm_code/rust_featurizer/src/stream.rs b/lightgbm_code/rust_featurizer/src/stream.rs
+index 478974a..a05254a 100644
+--- a/lightgbm_code/rust_featurizer/src/stream.rs
++++ b/lightgbm_code/rust_featurizer/src/stream.rs
+@@ -45,6 +45,11 @@ pub(crate) struct StreamConfig {
+     pub(crate) occurrence_codes: Vec<String>,
+     #[serde(default)]
+     pub(crate) ignored_codes: Vec<String>,
++    /// ks_lightgbm patch: MEDS static codes (time = null). Each contributes
++    /// one presence column `<code>__static__count` appended after every
++    /// other feature, excluded from the per-sample aggregates and segments.
++    #[serde(default)]
++    pub(crate) static_codes: Vec<String>,
+     pub(crate) observation_window_hours: f64,
+     #[serde(default)]
+     pub(crate) segment_kind: SegmentKind,
+@@ -100,6 +105,9 @@ struct FeatureLayout {
+     occurrence_set: HashSet<u32>,
+     ignored_codes: HashSet<String>,
+     code_lookup: HashMap<String, u32>,
++    static_lookup: HashMap<String, u32>,
++    static_key_base: u32,
++    static_columns_start: usize,
+     aggregate_columns: usize,
+     summary_width: usize,
+     occurrence_width: usize,
+@@ -182,7 +190,7 @@ impl FeatureLayout {
+             occurrence_width,
+             "occurrence temporal statistic width",
+         )?;
+-        let feature_count = match config.representation {
++        let static_columns_start = match config.representation {
+             Representation::Summary => numeric_summary_columns
+                 .checked_add(occurrence_summary_columns)
+                 .ok_or_else(|| anyhow!("summary width exceeds addressable memory"))?,
+@@ -190,9 +198,20 @@ impl FeatureLayout {
+                 .checked_add(occurrence_temporal_columns)
+                 .ok_or_else(|| anyhow!("temporal width exceeds addressable memory"))?,
+         };
++        let feature_count = static_columns_start
++            .checked_add(config.static_codes.len())
++            .ok_or_else(|| anyhow!("static width exceeds addressable memory"))?;
+         if feature_count == 0 {
+             bail!("streamed representation has zero features")
+         }
++        let static_key_base = u32::try_from(config.codes.len())
++            .context("code vocabulary exceeds the u32 key range")?;
++        let static_lookup = config
++            .static_codes
++            .iter()
++            .enumerate()
++            .map(|(index, code)| (code.clone(), index as u32))
++            .collect();
+         Ok(Self {
+             numeric_global,
+             numeric_local,
+@@ -200,6 +219,9 @@ impl FeatureLayout {
+             occurrence_set,
+             ignored_codes,
+             code_lookup,
++            static_lookup,
++            static_key_base,
++            static_columns_start,
+             aggregate_columns,
+             summary_width,
+             occurrence_width,
+@@ -238,6 +260,13 @@ fn validate_codes(config: &StreamConfig) -> Result<()> {
+     if !ignored.is_disjoint(&codes) {
+         bail!("ignored_codes must be disjoint from structured codes")
+     }
++    let statics: HashSet<&str> = config.static_codes.iter().map(String::as_str).collect();
++    if statics.len() != config.static_codes.len() || statics.contains("") {
++        bail!("static_codes must be unique and nonempty")
++    }
++    if !statics.is_disjoint(&codes) || !statics.is_disjoint(&ignored) {
++        bail!("static_codes must be disjoint from structured and ignored codes")
++    }
+     let maximum_hours = i64::MAX as f64 / 3_600_000_000.0;
+     if !(config.observation_window_hours.is_finite()
+         && config.observation_window_hours > 0.0
+@@ -666,8 +695,9 @@ fn fill_feature_row(
+     let mut instants: HashSet<i64> = HashSet::new();
+     let mut event_total = 0usize;
+     let mut observed_codes = 0usize;
+-    for events in groups.values() {
+-        if events.is_empty() {
++    for (key, events) in groups.iter() {
++        // Static presence carries no event instant and is not counted.
++        if events.is_empty() || *key >= layout.static_key_base {
+             continue;
+         }
+         observed_codes += 1;
+@@ -696,6 +726,11 @@ fn fill_feature_row(
+     let counts = layout.aggregate_columns.min(totals.len());
+     row[..counts].copy_from_slice(&totals[..counts]);
+     for (global_code, events) in &mut groups {
++        if *global_code >= layout.static_key_base {
++            let local = (*global_code - layout.static_key_base) as usize;
++            row[layout.static_columns_start + local] = 1.0;
++            continue;
++        }
+         // Preserve Parquet stream order when both explicit tie-breakers are
+         // identical, matching NumPy's stable lexicographic reference path.
+         events.sort_by_key(|event| (event.time_us, event.source_row));
+@@ -841,6 +876,32 @@ fn read_component_events(
+                 continue;
+             }
+             let code = string_at(&batch, code_column, row)?;
++            if let Some(&local) = layout.static_lookup.get(code) {
++                if source_values.is_null(row) {
++                    bail!("source_row cannot be null for selected static event")
++                }
++                groups
++                    .entry(sample_id)
++                    .or_default()
++                    .entry(layout.static_key_base + local)
++                    .or_default()
++                    .push(Event {
++                        time_us: 0,
++                        source_row: source_values.value(row),
++                        value: f32::NAN,
++                    });
++                event_count = event_count
++                    .checked_add(1)
++                    .ok_or_else(|| anyhow!("selected event count overflowed u64"))?;
++                if event_count > config.max_component_rows {
++                    bail!(
++                        "component pass retained {} selected event rows, exceeding limit {}",
++                        event_count,
++                        config.max_component_rows
++                    )
++                }
++                continue;
++            }
+             let Some(&code_index) = layout.code_lookup.get(code) else {
+                 if layout.ignored_codes.contains(code) || !has_split {
+                     continue;
+@@ -1128,6 +1189,7 @@ mod tests {
+             codes: vec!["numeric".into(), "occurrence".into()],
+             occurrence_codes: vec!["occurrence".into()],
+             ignored_codes: vec![],
++            static_codes: vec![],
+             observation_window_hours: 4.0,
+             segment_kind: SegmentKind::VisitHalves,
+             halves_split_hours: 2.0,
+diff --git a/lightgbm_code/rust_featurizer/src/train.rs b/lightgbm_code/rust_featurizer/src/train.rs
+index 6dc507d..20e1646 100644
+--- a/lightgbm_code/rust_featurizer/src/train.rs
++++ b/lightgbm_code/rust_featurizer/src/train.rs
+@@ -222,6 +222,10 @@ fn feature_names(config: &StreamConfig) -> Vec<String> {
+             }
+         }
+     }
++    // ks_lightgbm patch: one presence column per static code, last.
++    for code in &config.static_codes {
++        names.push(format!("{code}__static__count"));
++    }
+     names
+ }
+ 
+diff --git a/lightgbm_code/src/missing_xgboost_lightgbm/experiment.py b/lightgbm_code/src/missing_xgboost_lightgbm/experiment.py
+index 56d7fb6..fbce3ca 100644
+--- a/lightgbm_code/src/missing_xgboost_lightgbm/experiment.py
++++ b/lightgbm_code/src/missing_xgboost_lightgbm/experiment.py
+@@ -325,6 +325,7 @@ def _contract(
+         codes=source._structured_codes(),
+         occurrence_codes=source.occurrence_codes,
+         ignored_codes=source.note_codes,
++        static_codes=source.static_codes,
+         observation_window_hours=source.observation_window_hours,
+         halves_split_hours=source.halves_split_hours,
+         timed=source.timed,
+diff --git a/lightgbm_code/src/missing_xgboost_lightgbm/meds_format.py b/lightgbm_code/src/missing_xgboost_lightgbm/meds_format.py
+index b8f7543..9fc2df3 100644
+--- a/lightgbm_code/src/missing_xgboost_lightgbm/meds_format.py
++++ b/lightgbm_code/src/missing_xgboost_lightgbm/meds_format.py
+@@ -475,6 +475,11 @@ class MedsTask:
+     def note_codes(self) -> tuple[str, ...]:
+         return tuple(self.task["note_codes"])
+ 
++    @property
++    def static_codes(self) -> tuple[str, ...]:
++        """ks_lightgbm patch: MEDS static codes, one presence column each."""
++        return tuple(self.task.get("static_codes", ()))
++
+     @property
+     def observation_window_hours(self) -> float:
+         return float(self.task["observation_window_hours"])
+diff --git a/lightgbm_code/src/missing_xgboost_lightgbm/split_contract.py b/lightgbm_code/src/missing_xgboost_lightgbm/split_contract.py
+index ce28fed..0010f1d 100644
+--- a/lightgbm_code/src/missing_xgboost_lightgbm/split_contract.py
++++ b/lightgbm_code/src/missing_xgboost_lightgbm/split_contract.py
+@@ -132,6 +132,7 @@ def _feature_names(
+     occurrence_codes: tuple[str, ...],
+     representation: str,
+     timed: bool,
++    static_codes: tuple[str, ...] = (),
+ ) -> tuple[str, ...]:
+     occurrence = set(occurrence_codes)
+     numeric = tuple(code for code in codes if code not in occurrence)
+@@ -152,6 +153,8 @@ def _feature_names(
+             for segment in segments
+             for statistic in occurrence_statistics
+         ]
++        # ks_lightgbm patch: one presence column per static code, last.
++        + [f"{code}__static__count" for code in static_codes]
+     )
+ 
+ 
+@@ -276,6 +279,7 @@ class SplitContract:
+         observation_window_hours: float,
+         occurrence_codes: Sequence[str] = (),
+         ignored_codes: Sequence[str] = (),
++        static_codes: Sequence[str] = (),
+         halves_split_hours: float = 0.0,
+         timed: bool = True,
+         max_component_rows: int = 5_000_000,
+@@ -298,6 +302,7 @@ class SplitContract:
+         codes = tuple(codes)
+         occurrence_codes = tuple(occurrence_codes)
+         ignored_codes = tuple(ignored_codes)
++        static_codes = tuple(static_codes)
+         if (
+             not codes
+             or any(not isinstance(code, str) or not code for code in codes)
+@@ -316,6 +321,15 @@ class SplitContract:
+             or not set(ignored_codes).isdisjoint(codes)
+         ):
+             raise ValueError("ignored_codes must be unique nonempty codes disjoint from codes")
++        if (
++            any(not isinstance(code, str) or not code for code in static_codes)
++            or len(set(static_codes)) != len(static_codes)
++            or not set(static_codes).isdisjoint(codes)
++            or not set(static_codes).isdisjoint(ignored_codes)
++        ):
++            raise ValueError(
++                "static_codes must be unique nonempty codes disjoint from codes and ignored_codes"
++            )
+         hours = float(observation_window_hours)
+         maximum_hours = np.iinfo(np.int64).max / 3_600_000_000.0
+         if not (math.isfinite(hours) and 0.0 < hours <= maximum_hours):
+@@ -352,6 +366,7 @@ class SplitContract:
+         self.codes = codes
+         self.occurrence_codes = occurrence_codes
+         self.ignored_codes = ignored_codes
++        self.static_codes = static_codes
+         self.observation_window_hours = hours
+         self.halves_split_hours = halves_split_hours
+         self.timed = bool(timed)
+@@ -359,7 +374,7 @@ class SplitContract:
+         self.max_chunk_bytes = max_chunk_bytes
+         self.record_batch_rows = record_batch_rows
+         self.feature_names = _feature_names(
+-            codes, occurrence_codes, representation, self.timed
++            codes, occurrence_codes, representation, self.timed, static_codes
+         )
+         self.feature_count = len(self.feature_names)
+         if self.feature_count == 0 or self.feature_count > np.iinfo(np.uint32).max:
+@@ -394,6 +409,8 @@ class SplitContract:
+             "max_chunk_bytes": self.max_chunk_bytes,
+             "record_batch_rows": self.record_batch_rows,
+         }
++        if self.static_codes:
++            config["static_codes"] = list(self.static_codes)
+         if self.representation in _SEGMENTED_REPRESENTATIONS:
+             config["segment_kind"] = self.representation
+             config["halves_split_hours"] = self.halves_split_hours

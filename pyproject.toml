@@ -10,7 +10,14 @@ readme = "README.md"
 authors = [{name = "Florent Pollet", email = "ffp2106@cumc.columbia.edu"}]
 
 requires-python = ">=3.11"
-dependencies = ["pyyaml>=6", "meds-algorithm[data]==0.4.0a10"]
+dependencies = [
+  "pyyaml>=6",
+  "meds-algorithm[data]==0.4.0a10",
+  "numpy>=1.26",
+  "pyarrow>=15",
+  # Builds the pinned source's own locked environment (see ks_lightgbm._runtime).
+  "uv>=0.8,<1",
+]
 
 [project.optional-dependencies]
 orchestration = ["meds-algorithm[orchestration]==0.4.0a10"]
