@@ -3,7 +3,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "meds-algo-ks-lightgbm"
+name = "meds-algorithm-ks-lightgbm"
 version = "0.1.0"
 description = "LightGBM EHR baseline (KineticSystems, ML4H 2026) implemented against the minimal MEDS algorithm contract."
 readme = "README.md"

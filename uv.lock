@@ -79,7 +79,34 @@ wheels = [
 ]
 
 [[package]]
-name = "meds-algo-ks-lightgbm"
+name = "meds-algorithm"
+version = "0.4.0a10"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pyyaml" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ce/cf/bd10c4b8b6ed37c87505fae447694f100f08e60d3f88f25db03d6ee44a70/meds_algorithm-0.4.0a10.tar.gz", hash = "sha256:7f9c152fc5b07074c51b79e1e34ec500d87cb878dc91b6ddcac5c424715c4ca7", size = 245215, upload-time = "2026-12-15T15:16:52.504Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c9/9b/06e612fba637c4bc1337307e6782035d1baf420ebfede49330bd091aaeef/meds_algorithm-0.4.0a10-py3-none-any.whl", hash = "sha256:7ab7603c610958facfb284a37f15c79c5e237229fd985f904f2863deff2fc25b", size = 141034, upload-time = "2026-12-15T15:16:51.313Z" },
+]
+
+[package.optional-dependencies]
+conformance = [
+    { name = "meds-evaluation" },
+    { name = "polars" },
+    { name = "pyarrow" },
+    { name = "pytest" },
+]
+data = [
+    { name = "polars" },
+]
+orchestration = [
+    { name = "hydra-core" },
+    { name = "submitit" },
+]
+
+[[package]]
+name = "meds-algorithm-ks-lightgbm"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
@@ -110,33 +137,6 @@ requires-dist = [
     { name = "uv", specifier = ">=0.8,<1" },
 ]
 provides-extras = ["orchestration", "test"]
-
-[[package]]
-name = "meds-algorithm"
-version = "0.4.0a10"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pyyaml" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/ce/cf/bd10c4b8b6ed37c87505fae447694f100f08e60d3f88f25db03d6ee44a70/meds_algorithm-0.4.0a10.tar.gz", hash = "sha256:7f9c152fc5b07074c51b79e1e34ec500d87cb878dc91b6ddcac5c424715c4ca7", size = 245215, upload-time = "2026-12-15T15:16:52.504Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c9/9b/06e612fba637c4bc1337307e6782035d1baf420ebfede49330bd091aaeef/meds_algorithm-0.4.0a10-py3-none-any.whl", hash = "sha256:7ab7603c610958facfb284a37f15c79c5e237229fd985f904f2863deff2fc25b", size = 141034, upload-time = "2026-12-15T15:16:51.313Z" },
-]
-
-[package.optional-dependencies]
-conformance = [
-    { name = "meds-evaluation" },
-    { name = "polars" },
-    { name = "pyarrow" },
-    { name = "pytest" },
-]
-data = [
-    { name = "polars" },
-]
-orchestration = [
-    { name = "hydra-core" },
-    { name = "submitit" },
-]
 
 [[package]]
 name = "meds-evaluation"
