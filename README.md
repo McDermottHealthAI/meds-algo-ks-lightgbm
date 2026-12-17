@@ -45,6 +45,19 @@ its own lockfiles (`uv sync --frozen`, `cargo build --release --locked`). Requir
   `~/.cache/ks_lightgbm`.
 - Fitted ensembles record the runtime identity, and prediction refuses a mismatched runtime.
 
+Each sample's observation window ends at its prediction time. By default (`window_start: admission`)
+it starts at the latest event at or before that time whose code starts with `admission_code_prefix`
+(`HOSPITAL_ADMISSION`, as in MIMIC-IV MEDS), or at the subject's first event when there is none. This
+follows the paper's single-visit setting, where the `visit_halves` split is half the median number of
+hours since admission. Set `window_start: full_history` to use every event up to the prediction time.
+
+## License
+
+This package's code is MIT-licensed (see `LICENSE`). The upstream
+[lightgbm-ehr-baseline](https://github.com/KineticSystems/lightgbm-ehr-baseline) repository carries no
+license. This package does not redistribute it: the source is fetched from GitHub at the pinned commit
+when first used, and only a small patch against it ships here. Check the upstream terms before use.
+
 ## Algorithm profile commands
 
 - `supervised`: `preprocess_data â†’ train_supervised â†’ predict_supervised`

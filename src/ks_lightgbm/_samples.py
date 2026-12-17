@@ -6,7 +6,7 @@ The pinned source reads one task directory in its own MEDS-derived format: every
 and a key table, under the decisions recorded in IMPLEMENTATION_REPORT.md:
 
 - a sample's window is its subject's full timed history up to and including ``prediction_time``:
-  ``observation_start`` is the first timed event at or before it, moved to ``prediction_time - 1 µs``
+  ``observation_start`` is the first timed event at or before it, moved to ``prediction_time - 1 Âµs``
   when that is not strictly earlier (the source requires a positive width);
 - static events (``time`` null) are kept for the patched executor's static presence columns;
 - a code's finite numeric rows feed its numeric statistics; its null-valued rows become the separate
@@ -220,8 +220,9 @@ def write_prefixes(
     samples: pl.DataFrame,
     writer: _PrefixWriter,
     transform: Callable[[pl.DataFrame], pl.DataFrame] | None = None,
+    admission_prefix: str | None = None,
 ) -> pl.DataFrame:
-    """Write every sample's events at or before its prediction time; return samples with windows."""
+    """Write every sample's events in its observation window; return samples with their windows."""
     first_event = []
     for rank, shard in enumerate(shards):
         chosen = samples.filter(pl.col("shard") == rank)
@@ -239,6 +240,17 @@ def write_prefixes(
             ).filter(
                 pl.col("time").is_null() | (pl.col("time") <= pl.col("prediction_time"))
             )
+            if admission_prefix is not None:
+                admission = (
+                    pl.col("code").str.starts_with(admission_prefix)
+                    & pl.col("time").is_not_null()
+                )
+                start = pl.col("time").filter(admission).max().over("sample_id")
+                prefix = prefix.filter(
+                    pl.col("time").is_null()
+                    | start.is_null()
+                    | (pl.col("time") >= start)
+                )
             first_event.append(
                 prefix.filter(pl.col("time").is_not_null())
                 .group_by("sample_id")

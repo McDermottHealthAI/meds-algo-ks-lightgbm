@@ -72,6 +72,13 @@ class KSLightGBM(SupervisedAlgorithm):
     name = "ks_lightgbm"
     config_type = KSLightGBMConfig
 
+    @property
+    def _admission_prefix(self) -> str | None:
+        """Code prefix that starts each observation window, or None for the full history."""
+        if self.config.window_start == "admission":
+            return self.config.admission_code_prefix
+        return None
+
     def validate_inputs(self, request):
         super().validate_inputs(request)
         if isinstance(request, (TrainSupervisedRequest, PredictSupervisedRequest)):
@@ -165,7 +172,10 @@ class KSLightGBM(SupervisedAlgorithm):
         started = time.monotonic()
         raw = _PrefixWriter(work / "training_prefixes.parquet")
         training = write_prefixes(
-            shards, samples.filter(pl.col("split") == "train"), raw
+            shards,
+            samples.filter(pl.col("split") == "train"),
+            raw,
+            admission_prefix=self._admission_prefix,
         )
         raw.close()
         vocabulary = _Vocabulary.fit(raw.path)
@@ -191,6 +201,7 @@ class KSLightGBM(SupervisedAlgorithm):
             samples.filter(pl.col("split") == "validation"),
             events,
             vocabulary.apply,
+            admission_prefix=self._admission_prefix,
         )
         events.close()
         write_index(pl.concat([training, validation]), task / "index.parquet")
@@ -246,7 +257,13 @@ class KSLightGBM(SupervisedAlgorithm):
             keys.with_columns(pl.lit("test").alias("split")), shards
         )
         events = _PrefixWriter(work / "events.parquet")
-        samples = write_prefixes(shards, samples, events, vocabulary.apply)
+        samples = write_prefixes(
+            shards,
+            samples,
+            events,
+            vocabulary.apply,
+            admission_prefix=self._admission_prefix,
+        )
         events.close()
         write_index(samples, work / "index.parquet")
         output = work / "probabilities.npz"

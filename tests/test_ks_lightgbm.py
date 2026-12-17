@@ -30,6 +30,8 @@ T0 = datetime(2021, 3, 1)
         {"num_threads": 0},
         {"parallel_trials": 0},
         {"featurizer_threads": 0},
+        {"window_start": "visit"},
+        {"admission_code_prefix": ""},
     ],
 )
 def test_config_rejects_nonpositive_settings(values):
@@ -39,7 +41,12 @@ def test_config_rejects_nonpositive_settings(values):
 
 def test_config_round_trips_in_a_fresh_process(tmp_path):
     config = KSLightGBMConfig(
-        trials=7, num_threads=3, parallel_trials=2, featurizer_threads=5
+        trials=7,
+        num_threads=3,
+        parallel_trials=2,
+        featurizer_threads=5,
+        window_start="full_history",
+        admission_code_prefix="ADMIT",
     )
     path = config.save(tmp_path / "config.json")
     code = (
@@ -136,6 +143,71 @@ def test_prefixes_windows_and_training_vocabulary(tmp_path):
     applied = vocabulary.apply(unseen)
     assert applied["code"].to_list() == ["LAB//A" + NO_VALUE_SUFFIX, "GENDER//F"]
     assert applied["numeric_value"].null_count() == 2
+
+
+def test_admission_window_starts_at_the_latest_admission_before_the_prediction_time(
+    tmp_path,
+):
+    hour = timedelta(hours=1)
+    shard = _shard(
+        tmp_path / "events" / "train" / "0.parquet",
+        [
+            (1, None, "GENDER//F", None),
+            (1, T0, "HOSPITAL_ADMISSION//EW", None),
+            (1, T0 + hour, "LAB//OLD", 1.0),
+            (1, T0 + 10 * hour, "HOSPITAL_ADMISSION//URGENT", None),
+            (1, T0 + 11 * hour, "LAB//NEW", 2.0),
+            (1, T0 + 30 * hour, "HOSPITAL_ADMISSION//LATER", None),
+            (2, T0 + hour, "LAB//NO_ADMISSION", 3.0),
+        ],
+    )
+    keys = pl.DataFrame(
+        {
+            "subject_id": [1, 2],
+            "prediction_time": [T0 + 12 * hour] * 2,
+            "split": ["train"] * 2,
+        },
+        schema={
+            "subject_id": pl.Int64,
+            "prediction_time": pl.Datetime("us"),
+            "split": pl.String,
+        },
+    )
+    samples = assign_samples(keys, [shard])
+    windows = {}
+    for prefix_code in ("HOSPITAL_ADMISSION", None):
+        writer = _PrefixWriter(tmp_path / f"{prefix_code}.parquet")
+        windows[prefix_code] = write_prefixes(
+            [shard], samples, writer, admission_prefix=prefix_code
+        )
+        writer.close()
+        windows[prefix_code] = (windows[prefix_code], pl.read_parquet(writer.path))
+
+    samples_by_admission, events = windows["HOSPITAL_ADMISSION"]
+    starts = dict(
+        zip(
+            samples_by_admission["subject_id"],
+            samples_by_admission["observation_start"],
+            strict=True,
+        )
+    )
+    assert starts == {1: T0 + 10 * hour, 2: T0 + hour}  # no admission: the first event
+    subject_one = events.filter(pl.col("subject_id") == 1)["code"].to_list()
+    assert subject_one == ["GENDER//F", "HOSPITAL_ADMISSION//URGENT", "LAB//NEW"]
+
+    samples_full, events_full = windows[None]
+    assert (
+        dict(
+            zip(
+                samples_full["subject_id"],
+                samples_full["observation_start"],
+                strict=True,
+            )
+        )[1]
+        == T0
+    )
+    assert "LAB//OLD" in events_full["code"].to_list()
+    assert "HOSPITAL_ADMISSION//LATER" not in events_full["code"].to_list()
 
 
 def test_prefix_row_groups_never_split_a_sample(tmp_path, monkeypatch):
