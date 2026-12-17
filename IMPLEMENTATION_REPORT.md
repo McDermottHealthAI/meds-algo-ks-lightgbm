@@ -3,10 +3,23 @@
 ## Source
 
 - Paper: "A Simple LightGBM Baseline Beats Most Deep Learning Methods for Structured EHR Prediction"
-  (ML4H 2026), https://openreview.net/pdf?id=aC4vidBsiC. **The paper could not be read during
-  implementation.** OpenReview's bot check blocked automated retrieval, and that was not worked around.
-  Every behavior below therefore follows the code, not the paper text. Checking the paper is a review
-  item before the demo; see the review gates.
+  (ML4H 2026; Steinberg, Ahmed and Wornow, Kinetic Systems), https://openreview.net/pdf?id=aC4vidBsiC.
+  OpenReview blocked automated retrieval during implementation; the user then supplied the PDF
+  (2026-12-17), and the decisions below were checked against it (section 3.2 and appendix A).
+  - The paper's method matches the code at 707acf1: count and summary-statistic columns per code
+    (mean, maximum, minimum and others for numeric events), a random hyperparameter search tuned on the
+    validation set, and a top-5 ensemble scored on the test set.
+  - Single-visit papers: t_median is the median prediction time *in hours past admission* in the
+    training set, and the columns are split into the last t_median/2 hours and earlier. This made the
+    first version's full-history window a discrepancy, now resolved (decision 1).
+  - Multi-visit papers: columns for the current and prior visits. This setting is absent from the code
+    at 707acf1 (the `multi_visit_timed` README profile) and is not implemented here.
+  - Datasets (appendix A): MIMIC-III Clinical Database v1.4 (11 reproduced papers); MIMIC-IV Clinical
+    Database v1.0, v2.0, v2.2, v3.0 and v3.1 (each paper on the release its own pipeline required);
+    MIMIC-IV-ED v2.0; MIMIC-IV-Note v2.2 (notes; used only in the note-stacking ablation); and
+    MIMIC-CXR / MIMIC-CXR-JPG v2.0.0 (study metadata only, for cohort reconstruction). In total 34
+    binary tasks from 20 reproduced papers, each exported to MEDS with the original paper's features,
+    labels, splits and patients.
 - Repository: https://github.com/KineticSystems/lightgbm-ehr-baseline, subtree `lightgbm_code`.
 - Exact revision/version: commit `707acf1b471ec31362e257f959ba6616cc8b08cc`. The package is
   `missing_xgboost_lightgbm` with `PROTOCOL_VERSION = "lightgbm-binary-v10-ensemble"`, its locked
@@ -46,14 +59,16 @@
 - Unresolved blocking questions: none for the synthetic implementation. The open items below are
   review items before the demo, not blockers for the local tests.
 - Provisional choices still requiring review before a faithful-reproduction claim:
-  - The paper text has not been checked against the code. The code may also differ from the published
-    protocol, because the source README describes a `multi_visit_timed` profile that the code does not
-    implement.
   - Choices 6–9 below are routine defaults adopted without a decision from the user.
+  - The paper's multi-visit setting (current and prior visit columns) is not in the source code and is
+    not implemented.
+  - The admission window (decision 1) uses one code prefix, `HOSPITAL_ADMISSION` by default (MIMIC-IV
+    MEDS). The paper's per-paper exports defined each visit from the original paper's cohort; a MEDS
+    task whose visit is an ICU stay or ED visit should set `admission_code_prefix` accordingly.
 
 | # | Missing/conflicting detail | Sources consulted | Options and scientific consequences | Choice/rationale and status | User decision or source resolution | Affected code/tests/results |
 |---|---|---|---|---|---|---|
-| 1 | Where the observation window starts. The source derives tasks with its own windows; MEDS tasks give only `prediction_time`. | `derive_task.py`, `meds_format.py`, `experiment._contract` | (a) The whole patient history up to and including `prediction_time`. (b) A fixed lookback. (c) The current admission. (a) is task-agnostic. (b) and (c) need per-task parameters or an admission notion the source does not define for MEDS. | Full history: `observation_start` = first event (or `T − 1µs` for an empty history); the window is `[start, T]` inclusive, as in the source. **Confirmed.** | User: "Full history (Recommended)". | `_samples.write_prefixes`, temporal-cutoff conformance tests |
+| 1 | Where the observation window starts. The source derives tasks with its own windows; MEDS tasks give only `prediction_time`. | `derive_task.py`, `meds_format.py`, `experiment._contract`; paper section 3.2 | (a) The whole patient history up to and including `prediction_time`. (b) A fixed lookback. (c) The current admission. The window width sets the `visit_halves` split, which the paper defines in hours past admission, so (a) moves the split to half the median *history* length (often years). | Configurable `window_start`. The default `"admission"` starts at the latest event at or before `T` whose code starts with `admission_code_prefix` (default `HOSPITAL_ADMISSION`), falling back to the first event; timed events before the start are dropped. `"full_history"` keeps every event up to `T`. The window is `[start, T]` inclusive, as in the source. **Confirmed.** | User first chose "Full history"; after reading the paper (2026-12-17): "Configurable, default admission". | `config.py`, `_samples.write_prefixes`, `test_admission_window_starts_at_the_latest_admission_before_the_prediction_time`, temporal-cutoff conformance tests |
 | 2 | Which representations to search | `experiment.tune_task`, `REPRESENTATIONS`; README profiles | `single_visit_timed` searches `summary` and `visit_halves` jointly. `multi_visit_timed` is in the README but not in the code at 707acf1. | Search `summary` + `visit_halves`, the source's `single_visit_timed` profile. The halves split is 0.5 × the median width of the training windows, via the source's `cohort_halves_split_hours`. **Confirmed.** | User: "summary + visit_halves (Recommended)". | `_driver.fit`, fitted.json `representation` |
 | 3 | Split mapping and which rows are used | `experiment._validate_partitions`, `tune_task` | The source fits on `train`, early-stops and selects on `validation`, and reports on `test`. | MEDS `train` → `train` (fit); `tuning` → `validation` (early stopping, selection and choice of the top 5 members); predicted splits → `test`. Codes that are only static get a separate **static block**: one presence column per code. **Confirmed.** | User: "Split + static block (Recommended)". | `ks_lightgbm._SOURCE_SPLITS`, `train_supervised` |
 | 4 | Static (null-time) MEDS events | `stream.rs` (requires timed events), `meds_format.py` | (a) Drop them, which loses demographics. (b) Give them a pseudo-time, which distorts recency. (c) Patch the binary to emit `<code>__static__count` presence columns. | (c): a minimal patch that only appends columns. **Confirmed.** | User: "Patch the Rust binary". | `_static_codes.patch`, featurizer parity test |
@@ -92,7 +107,7 @@
     The prediction index carries a placeholder label column that the source's task format requires; it
     is never read by featurization or scoring.
 - Local and MEDS-DEV evidence for this profile:
-  - `uv run pytest -rs`: 17 passed and 3 skipped (two are opt-in markers; one is the optional scaling
+  - `uv run pytest -rs`: 20 passed and 3 skipped (two are opt-in markers; one is the optional scaling
     interface).
   - `uv run pytest -m meds_dev -rs`: 1 passed, 19 deselected.
   - `bash scripts/check_distribution.sh` passed.
@@ -154,10 +169,11 @@ sample's history; on full MIMIC-IV this is the dominant disk cost (see Known lim
 2. Static codes are featurized as presence columns through the patch (decision 4). This extends the
    source, which has no static path.
 3. The seed comes from the request (decision 8). Seed 0 reproduces the source's constants.
-4. The observation window is the full history up to `T` (decision 1). The source's own derived tasks
-   use task-specific windows.
+4. The observation window starts at the latest admission event by default, approximating the paper's
+   single-visit cohorts with one MEDS code prefix (decision 1); `window_start="full_history"` is an
+   extension.
 5. Test-time evaluation, bootstrap CIs, note stacking and task derivation are omitted (see the ledger).
-6. The paper was not read. Fidelity is to the code at 707acf1 only.
+6. The paper's multi-visit setting is not implemented: the source code at 707acf1 does not contain it.
 
 ## Verification
 
@@ -179,7 +195,7 @@ sample's history; on full MIMIC-IV this is the dominant disk cost (see Known lim
 
 | Suite/run | Exact command | Pass/skip counts | Coverage/result |
 |---|---|---|---|
-| Local | `uv run pytest -rs` (WSL Ubuntu, Python 3.13) | 17 passed, 3 skipped | Shared conformance suite (label-blind rerun, future perturbation, null world, split canaries, config digest, CLI/SLURM dry runs, report), primary behavior, config round trip, glue windows/vocabulary, row-group alignment, patched-featurizer parity |
+| Local | `uv run pytest -rs` (WSL Ubuntu, Python 3.13) | 20 passed, 3 skipped | Shared conformance suite (label-blind rerun, future perturbation, null world, split canaries, config digest, CLI/SLURM dry runs, report), primary behavior, config validation and round trip, glue windows (admission and full history)/vocabulary, row-group alignment, patched-featurizer parity |
 | Distribution | `bash scripts/check_distribution.sh` | passed | sdist → wheel, twine check, installed imports/commands/resources (patch and driver included), orchestration dry run |
 | MEDS-DEV | `uv run pytest -m meds_dev -rs` | 1 passed, 19 deselected | `meds-dev-model` runs `algorithms/supervised/model.yaml` (default 50-trial config) on the synthetic fixture; predictions validated |
 | MIMIC-IV demo | `uv run pytest -m real_data -rs` | not run | Out of scope for this task: stops before the demo, awaiting the review gate |
@@ -189,7 +205,7 @@ sample's history; on full MIMIC-IV this is the dominant disk cost (see Known lim
 
 | Gate | Evidence reviewed | Reviewer/approval | Date or reference |
 |---|---|---|---|
-| Before MIMIC-IV demo | Source fidelity (the paper is unread: a reviewer should compare it with the code at 707acf1, including the README/code profile discrepancy), routine defaults 6–9, local/MEDS-DEV results above, predicates (none used). Demo plan: `uv run pytest -m real_data -rs` on the MEDS-DEV MIMIC-IV demo and its pinned `mortality/in_icu/first_24h` task, with the default config (50 trials), on Linux with cargo and the runtime prebuilt into `KS_LIGHTGBM_RUNTIME_DIR`. Only aggregate metrics and runner measurements would be reported. | Pending human review; not approved | Requested 2026-12-16 |
+| Before MIMIC-IV demo | Source fidelity (paper checked against the code on 2026-12-17: it matches, except the multi-visit setting the code lacks; the window discrepancy found then is resolved by decision 1), routine defaults 6–9, local/MEDS-DEV results above, predicates (none used). Demo plan: `uv run pytest -m real_data -rs` on the MEDS-DEV MIMIC-IV demo and its pinned `mortality/in_icu/first_24h` task, with the default config (50 trials), on Linux with cargo and the runtime prebuilt into `KS_LIGHTGBM_RUNTIME_DIR`. Only aggregate metrics and runner measurements would be reported. | Pending human review; not approved | Requested 2026-12-16 |
 | Before full target dataset | Demo result, MIMIC-IV task bundle (not yet supplied), disk for per-sample prefixes, threads/memory per task | Pending; not approved | Not yet requested |
 
 ## Resource measurements

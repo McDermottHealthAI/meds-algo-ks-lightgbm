@@ -22,6 +22,7 @@ def algorithm_case():
             KSLightGBMConfig(
                 trials=6, num_threads=1, parallel_trials=1, featurizer_threads=1
             ),
+            KSLightGBMConfig(window_start="full_history"),
         ),
         stub_profiles=STUB_PROFILES,
         run_e2e=run_e2e,
