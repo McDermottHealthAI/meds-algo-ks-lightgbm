@@ -10,7 +10,7 @@ author_email: ffp2106@cumc.columbia.edu
 author_name: Florent Pollet
 implementation_source: https://openreview.net/pdf?id=aC4vidBsiC and https://github.com/KineticSystems/lightgbm-ehr-baseline/tree/707acf1b471ec31362e257f959ba6616cc8b08cc/lightgbm_code
 license_expression: ''
-package_name: meds-algo-ks-lightgbm
+package_name: meds-algorithm-ks-lightgbm
 profiles:
 - supervised
 repository_url: https://github.com/McDermottHealthAI/meds-algo-ks-lightgbm
